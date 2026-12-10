@@ -32,6 +32,12 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "LeafShutter needs the camera to identify your plants."
+        }
       ]
     ],
     "experiments": {

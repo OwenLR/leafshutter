@@ -1,56 +1,112 @@
-# Welcome to your Expo app 👋
+# LeafShutter
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+**Point your phone camera at a plant to identify the species and get an AI-generated care guide.**
 
-## Get started
+![Expo](https://img.shields.io/badge/Expo-React_Native-000020?style=flat-square&logo=expo)
+![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![Supabase](https://img.shields.io/badge/Supabase-Auth_%26_Edge-3ECF8E?style=flat-square&logo=supabase&logoColor=white)
+![Pl@ntNet](https://img.shields.io/badge/Pl%40ntNet-Species_ID-4C9F38?style=flat-square)
+![Gemini](https://img.shields.io/badge/Gemini-Care_Guides-4285F4?style=flat-square&logo=googlegemini&logoColor=white)
 
-1. Install dependencies
+## Preview
+
+> Screenshots coming soon (camera, species candidates, care sheet).
+
+## Build Progress
+
+- [x] **Camera & compression:** camera capture, gallery picker and client-side JPEG resizing
+- [x] **Silent sign-in:** Supabase anonymous auth with a persistent device session
+- [x] **Species identification:** photo to top-3 candidates through a rate-limited Pl@ntNet Edge Function
+- [x] **Care sheet:** tap-to-choose candidates with care guides from a shared Gemini-generated cache
+- [ ] **My Garden:** local-first plant list with `expo-sqlite`, watering reminders and offline care sheets
+- [ ] **Account linking:** optional Google sign-in and cloud backup
+- [ ] **Plant health check, tests and EAS builds**
+
+## Tech Stack & Architecture
+
+| Layer              | Technology                                         | Responsibility                                                                |
+| :----------------- | :------------------------------------------------- | :---------------------------------------------------------------------------- |
+| **Mobile client**  | Expo SDK 58, React Native, Expo Router, TypeScript | Camera UI, image resizing (max 1024 px), candidate list and care sheet        |
+| **Auth**           | Supabase anonymous auth                            | Silent per-device user, JWT sent with every request                           |
+| **Edge Functions** | Supabase (Deno)                                    | `identify-plant` and `plant-care`: JWT check, per-user rate limits, API proxy |
+| **Species ID**     | Pl@ntNet v2                                        | Photo to ranked species candidates                                            |
+| **Care guides**    | Gemini (`gemini-3.5-flash-lite`)                   | Structured care record, generated once per species                            |
+| **Database**       | Supabase Postgres                                  | `plants` care cache (public read), request logs for rate limiting             |
+
+```mermaid
+flowchart LR
+    App["LeafShutter app<br/>(Expo)"]
+    ID["identify-plant<br/>(Edge Function)"]
+    Care["plant-care<br/>(Edge Function)"]
+    PlantNet["Pl@ntNet v2"]
+    DB[("Postgres cache<br/>(plants table)")]
+    Gemini["Gemini 3.5<br/>Flash-Lite"]
+
+    App -- "1. Compressed JPEG" --> ID
+    ID <--> PlantNet
+    ID -- "Top 3 species" --> App
+
+    App -- "2. Scientific name only" --> Care
+    Care <-- "read / write" --> DB
+    Care -. "cache miss" .-> Gemini
+    Gemini -. "raw care JSON" .-> Care
+    Care -- "3. Care sheet" --> App
+```
+
+**How a scan flows**
+
+1. The app compresses the photo and sends it to `identify-plant`, which returns the top 3 species candidates.
+2. The top candidate is pre-selected. The app asks `plant-care` for its care record, and tapping another candidate loads that one.
+3. `plant-care` serves the shared cache, or asks Gemini once and stores a validated record. Only the plant name is ever sent to Gemini, never photos.
+
+> [!IMPORTANT]
+> The Pl@ntNet and Gemini keys live only in Supabase Edge Function secrets. The app's `.env.local` holds just the Supabase URL and publishable key.
+
+> [!NOTE]
+> Care details, including toxicity, are AI-generated and may be wrong. The app tells users to check with a vet.
+
+<details>
+<summary><strong>Backend details</strong></summary>
+
+- `identify-plant`: 25 scans per hour per user (`scan_requests`), 15 second Pl@ntNet timeout.
+- `plant-care`: 60 lookups per hour per user (`care_requests`). It accepts only a validated two-word scientific name, so untrusted text never reaches the public `plants` table.
+- Gemini output is validated field by field (`parseCareRecord`) before it is stored. Nothing from a third-party response is saved whole.
+- Row Level Security is on for every table. Migrations are in `supabase/migrations`.
+
+</details>
+
+## Getting Started
+
+**Prerequisites:** Node.js, the [Expo Go](https://expo.dev/go) app on a phone, a Supabase project with anonymous sign-ins enabled, a Pl@ntNet API key and a Gemini API key. The Supabase CLI runs through `npx`.
+
+1. **Install dependencies**
 
    ```bash
    npm install
    ```
 
-2. Start the app
+2. **Configure the app**
 
    ```bash
-   npx expo start
+   cp .env.example .env.local
    ```
 
-In the output, you'll find options to open the app in a
+   | Variable                               | Required | Description                   |
+   | :------------------------------------- | :------: | :---------------------------- |
+   | `EXPO_PUBLIC_SUPABASE_URL`             |   Yes    | Your Supabase project URL     |
+   | `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |   Yes    | Your Supabase publishable key |
 
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+3. **Set up the backend** (needs a linked Supabase project)
 
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
+   ```bash
+   npx supabase db push --remote
+   npx supabase secrets set PLANTNET_API_KEY=<your-key> GEMINI_API_KEY=<your-key>
+   npx supabase functions deploy identify-plant
+   npx supabase functions deploy plant-care
+   ```
 
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
-
-### Other setup steps
-
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
-
-## Learn more
-
-To learn more about developing your project with Expo, look at the following resources:
-
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+4. **Start the app**
+   ```bash
+   npx expo start -c
+   ```
+   Scan the QR code with Expo Go. Restart with `-c` after changing `.env.local`.
